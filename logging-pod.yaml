@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: logging-pod
+  labels:
+    app: logging-demo
+spec:
+  initContainers:
+    - name: init-setup
+      image: busybox:1.35
+      command:
+        - sh
+        - -c
+        - |
+          mkdir -p /var/log/app && \
+          chmod 777 /var/log/app && \
+          echo "Init done" > /var/log/app/init.log
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log/app
+  
+  containers:
+    - name: node-app
+      image: node:18-alpine
+      ports:
+        - containerPort: 3000
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log/app
+      command:
+        - sh
+        - -c
+        - |
+          mkdir -p /var/log/app
+          while true; do
+            echo "{\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"level\":\"info\",\"message\":\heartbeat\"}">> /var/log/app/app.log
+            sleep 5
+          done
+      resources:
+        requests:
+          memory: "64Mi"
+          cpu: "100m"
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+
+      livenessProbe:
+        exec:
+          command:
+            - sh
+            - -c
+            - "test -f /var/log/app/app.log"
+        initialDelaySeconds: 10
+        periodSeconds: 15
+
+      readinessProbe:
+        exec:
+          command:
+            - sh
+            - -c
+            - "test -f /var/log/app/app.log"
+        initialDelaySeconds: 5
+        periodSeconds: 5
+
+    - name: fluentd-sidecar
+      image: fluent/fluentd:v1.16-debian-1
+      volumeMounts:
+        - name: shared-logs
+          mountPath: /var/log/app
+        - name: fluentd-config-vol
+          mountPath: /etc/fluent/fluent.conf
+          subPath: fluent.conf
+      resources:
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+        limits:
+          memory: "128Mi"
+          cpu: "100m"
+      
+      livenessProbe:
+        exec:
+          command:
+            - sh
+            - -c
+            - "ps aux | grep fluentd | grep -v grep"
+        initialDelaySeconds: 20
+        periodSeconds: 30
+  
+  volumes:
+    - name: shared-logs
+      emptyDir: {}
+    - name: fluentd-config-vol
+      configMap:
+        name: fluentd-config
